@@ -57,12 +57,27 @@ const HARD_PROXY_ERRORS = new Set([
 // would be a false alarm the user cannot argue with. Probe instead: the
 // check goes through the same proxy and settles it either way.
 //
+// [dns-health] DNS failures are the same kind of ambiguity. With proxyDNS
+// the name is resolved at the SOCKS exit, and a SOCKS5 "host unreachable"
+// reply -- what a relay sends when its resolver cannot answer -- surfaces
+// as NS_ERROR_UNKNOWN_HOST (Gecko maps PR_BAD_ADDRESS_ERROR to it,
+// nsSocketTransport2.cpp). That is either a genuinely dead domain (the
+// site's fault, common for tracker subresources) or the exit's DNS going
+// quiet (the server's fault -- and every Mullvad exit rides the same
+// tunnel, so it hits every container at once). Left unhandled, health
+// stayed 'up' through such an outage and every request died as a raw DNS
+// error with no blocked page and no verdict. The probe's own hostname
+// needs the same resolver, so one check settles it either way; the
+// errorProbe cooldown bounds the cost of the dead-domain case.
+//
 // Aborts are deliberately absent. The gate's own cancel surfaces as one, so
 // probing on it would mean a probe for every blocked request.
 const AMBIGUOUS_ERRORS = new Set([
   'NS_ERROR_NET_TIMEOUT',
   'NS_ERROR_NET_RESET',
-  'NS_ERROR_CONNECTION_REFUSED'
+  'NS_ERROR_CONNECTION_REFUSED',
+  'NS_ERROR_UNKNOWN_HOST',
+  'NS_ERROR_DNS_LOOKUP_QUEUE_FULL'
 ])
 const ERROR_PROBE_COOLDOWN_MS = 15000
 /** @type {Map<string, number>} */
@@ -88,6 +103,14 @@ const probeTargets = new Map()
 // only this says "through the server it was supposed to".
 /** @type {Map<string, { host: string, port: number } | null>} */
 const probeRoute = new Map()
+// [dns-health] token -> the Gecko error constant onErrorOccurred saw for the
+// probe's own request. fetch rejects with the same generic TypeError for
+// every network failure; this is what lets the verdict name the real one
+// (DNS at the exit vs refused vs reset) on the blocked page and the badge.
+// Last one seen wins, like probeRoute: a failed-over probe errors once per
+// attempt, and the attempt that settled it is the one that matters.
+/** @type {Map<string, string>} */
+const probeError = new Map()
 // cookieStoreId -> the config fingerprint being probed, so a result that
 // lands after the assignment changed can be recognised and discarded
 /** @type {Map<string, string>} */
@@ -362,7 +385,13 @@ browser.webRequest.onErrorOccurred.addListener((d) => {
   // well would take down whichever exit the default context happens to be
   // using, for a fault that is not its own.
   const token = probeToken(d.url)
-  if (token && probeTargets.has(token)) return
+  if (token && probeTargets.has(token)) {
+    // [dns-health] Keep the constant for probe()'s own verdict. The probe
+    // still draws its conclusion from the fetch itself -- this only names
+    // the failure precisely; it never blames a container here.
+    if (typeof d.error === 'string') probeError.set(token, d.error)
+    return
+  }
 
   const c = d.cookieStoreId ? state.containers[d.cookieStoreId] : undefined
   if (!c || !d.cookieStoreId) return
@@ -524,10 +553,19 @@ async function probe (id) {
     // repeat. Left standing through the outage, the marker would convict a
     // transient months after the episode it belongs to.
     rechecked.delete(id)
-    markHealth(id, 'down', e instanceof Error ? e.message : String(e))
+    // [dns-health] fetch reports every network failure as the same generic
+    // TypeError ("NetworkError when attempting to fetch resource.");
+    // onErrorOccurred saw the actual Gecko constant for this very request.
+    // Prefer it -- but only for that generic case, since a timeout's own
+    // message is more precise than the abort it surfaces as.
+    const message = e instanceof Error ? e.message : String(e)
+    const gecko = probeError.get(token)
+    const detail = gecko && /NetworkError|Failed to fetch/i.test(message) ? gecko : message
+    markHealth(id, 'down', detail)
   } finally {
     probeTargets.delete(token)
     probeRoute.delete(token)
+    probeError.delete(token)
     state.probeTokens.delete(token)
     if (probesInFlight.get(id) === key) probesInFlight.delete(id)
     const now = state.containers[id]

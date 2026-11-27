@@ -59,6 +59,10 @@
     NS_ERROR_SOCKS5_BAD_CONNECT: 'This server rejected the connection.',
     NS_ERROR_NET_RESET: 'The connection to this server was dropped part way through.',
     NS_ERROR_CONNECTION_REFUSED: 'This server refused to open the connection.',
+    // [dns-health] With proxyDNS the name is resolved at the exit; this is
+    // the error a SOCKS5 "host unreachable" reply surfaces as.
+    NS_ERROR_UNKNOWN_HOST: 'This server could not look up the name — DNS failed at the exit. Every Mullvad exit shares the tunnel\'s DNS, so this can hit all containers at once. Usually momentary; reconnecting the app fixes it.',
+    NS_ERROR_DNS_LOOKUP_QUEUE_FULL: 'Too many name lookups were waiting at once. Usually momentary — the next check settles it.',
     NS_ERROR_ABORT: 'The connection to this server ended before it finished.',
     NS_BINDING_ABORTED: 'The connection to this server ended before it finished.'
   })
@@ -73,7 +77,10 @@
     NS_ERROR_PROXY_AUTHENTICATION_FAILED: 'This server refused the username and password saved for it.',
     NS_ERROR_SOCKS5_BAD_CONNECT: 'This server rejected the connection. If it needs a username and password, check them.',
     NS_ERROR_NET_RESET: 'The connection to this server was dropped part way through. Check it is still running.',
-    NS_ERROR_CONNECTION_REFUSED: 'This server refused to open the connection. Check it is running, on that port.'
+    NS_ERROR_CONNECTION_REFUSED: 'This server refused to open the connection. Check it is running, on that port.',
+    // [dns-health] the Mullvad-tunnel advice above does not apply to a server
+    // the user runs; the resolver to check is that server's own.
+    NS_ERROR_UNKNOWN_HOST: 'This server could not look up the name — DNS failed at the exit. Check the server\'s own resolver is working.'
   })
 
   /**
