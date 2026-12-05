@@ -20,6 +20,8 @@
 
 > [!WARNING]
 > This extension is **unsigned**. Load it as a temporary add-on, or install it permanently in Firefox Nightly with `xpinstall.signatures.required = false`.
+
+> [!IMPORTANT]
 > make sure service workers are off on your Firefox
 
 ---
