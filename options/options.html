@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Bulkhead settings</title>
+<link rel="stylesheet" href="../ui/base.css">
+<link rel="stylesheet" href="options.css">
+</head>
+<body>
+<div class="page">
+  <header class="row">
+    <svg class="hatch" width="22" height="22" viewBox="0 0 16 16" aria-hidden="true">
+      <circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+      <line x1="2" y1="8" x2="14" y2="8" stroke="currentColor" stroke-width="1.5"/>
+      <circle cx="8" cy="8" r="2.1" fill="currentColor"/>
+    </svg>
+    <div>
+      <h1>Bulkhead</h1>
+      <div class="sub">Every container gets its own exit, or nothing gets out</div>
+    </div>
+  </header>
+
+  <section class="card" id="setup">
+    <div class="row">
+      <h2 id="setup-heading">Two settings to set by hand</h2>
+      <span class="grow"></span>
+      <span id="setup-state" class="pill off" hidden>confirmed</span>
+      <button id="setup-toggle" class="quiet" hidden>Show</button>
+    </div>
+    <div id="setup-body">
+      <p>
+        Two Firefox settings close gaps no extension can reach. Extensions have no API for
+        them, so set them once, by hand, in <code>about:config</code>.
+      </p>
+      <div class="pref well">
+        <div class="row">
+          <code class="grow">network.proxy.failover_direct</code>
+          <span class="sub">set to</span><code class="want">false</code>
+          <button class="copy" data-copy="network.proxy.failover_direct">Copy name</button>
+        </div>
+        <p class="sub">
+          Defence in depth. As of Firefox 154 a failed container exit does not fall back to a
+          direct connection for ordinary page loads, but that gating has changed between
+          versions and this is one line to set.
+        </p>
+      </div>
+      <div class="pref well">
+        <div class="row">
+          <code class="grow">network.trr.mode</code>
+          <span class="sub">set to</span><code class="want">5</code>
+          <button class="copy" data-copy="network.trr.mode">Copy name</button>
+        </div>
+        <p class="sub">
+          Turns off DNS-over-HTTPS. That sounds backwards for a privacy tool, but with DoH on,
+          every container resolves names through the same provider over your ordinary
+          connection, which links your containers back together. With it off, each container's
+          own Mullvad server does its lookups.
+        </p>
+        <p class="sub">
+          The trade-off: tabs that aren't going through Bulkhead will use whatever your computer
+          normally uses for lookups. While the Mullvad app is running that is inside the tunnel;
+          while it isn't, that is your internet provider.
+        </p>
+        <p id="doh-state" class="sub"></p>
+      </div>
+      <p class="sub steps">
+        Open a new tab → type <code>about:config</code> → accept the warning → paste the
+        name → set the value. Repeat for the second one.
+      </p>
+      <label class="row ack">
+        <span class="switch"><input type="checkbox" id="prefs-ack"></span>
+        <span>I've set both in about:config</span>
+      </label>
+      <details>
+        <summary class="sub">What Bulkhead can't protect you from</summary>
+        <ul class="sub">
+          <li>Pages on addons.mozilla.org and other sites Firefox hides from extensions. Bulkhead
+            routes them through the container's server, but can't block them.</li>
+          <li>All your containers sharing one DNS provider. That is what the second setting above is for.</li>
+          <li>Bulkhead being switched off, crashed or uninstalled. Nothing protects you then.</li>
+          <li>Anything that leaves Firefox entirely: other browsers, apps, your operating system.</li>
+        </ul>
+      </details>
+    </div>
+  </section>
+
+  <div id="offline-banner"></div>
+
+  <section class="card">
+    <div class="row">
+      <h2>Containers</h2>
+      <span class="grow"></span>
+      <button id="recheck-all">Re-check all</button>
+    </div>
+    <div class="scroller">
+      <table id="containers">
+        <thead>
+          <tr><th>Container</th><th>Server</th><th>Status</th><th></th></tr>
+        </thead>
+        <tbody id="container-rows"></tbody>
+      </table>
+    </div>
+    <div class="banner" id="no-containers" hidden>
+      <strong>You don't have any containers yet.</strong>
+      <p class="sub">
+        Containers keep cookies and logins apart, so a work tab and a personal tab can be
+        signed in to the same site as two different people. Bulkhead pins each one to its own
+        Mullvad exit and blocks it whenever that exit is not confirmed working. The two rows
+        above cover everything outside a container.
+      </p>
+      <p class="sub">
+        To make one: open a new tab and press and hold the <strong>+</strong> button, or install
+        Multi-Account Containers.
+      </p>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Protection</h2>
+    <label class="row setting">
+      <span class="switch"><input type="checkbox" id="strict"></span>
+      <span class="grow">
+        <strong>Strict mode</strong>
+        <span class="sub block">
+          Blocks requests when Firefox doesn't say which container they came from, and the
+          connections Firefox makes to links before you click them.
+          <strong>Turning this off lets those requests use your ordinary connection instead.</strong>
+          A container whose server is down stays blocked either way.
+        </span>
+      </span>
+    </label>
+    <label class="row setting">
+      <span class="switch"><input type="checkbox" id="allow-local"></span>
+      <span class="grow">
+        <strong>Allow loopback addresses</strong>
+        <span class="sub block">
+          Lets requests to this computer (localhost, 127.0.0.1, ::1) through even while a
+          container is blocked. Apps that finish a sign-in on a local port need this; the
+          traffic cannot leave your machine, and no name lookup is involved. Firefox never
+          proxies these by default, so this only lifts the kill switch for them.
+          <strong>A blocked container's pages can then still reach services listening
+          locally.</strong> Leave it off unless something you use needs it.
+        </span>
+      </span>
+    </label>
+    <label class="row setting">
+      <span class="switch"><input type="checkbox" id="limit-webrtc" aria-labelledby="limit-webrtc-title" aria-describedby="webrtc-state limit-webrtc-text" checked disabled></span>
+      <span class="grow">
+        <strong id="limit-webrtc-title">Block WebRTC leaks</strong>
+        <span class="sub block" id="limit-webrtc-text">
+          Stops sites linking your containers through WebRTC.
+          <strong>Video calls (Meet, Jitsi, Discord) stop working in every tab.</strong>
+          Applies once any server is assigned.
+        </span>
+      </span>
+    </label>
+    <p id="webrtc-state" class="sub" role="status" hidden></p>
+    <label class="row setting">
+      <span class="switch"><input type="checkbox" id="harden" aria-labelledby="harden-title" aria-describedby="harden-state harden-text"></span>
+      <span class="grow">
+        <strong id="harden-title">Block prefetching</strong>
+        <span class="sub block" id="harden-text">
+          Stops Firefox connecting to links before you click them, server assigned or not.
+        </span>
+      </span>
+    </label>
+    <p id="harden-state" class="sub" role="status" hidden></p>
+  </section>
+
+  <!-- [bhtz] -->
+  <section class="card" id="tz-card">
+    <div class="row">
+      <h2>Timezone matching</h2>
+      <span class="grow"></span>
+      <span id="tz-state" class="sub"></span>
+    </div>
+    <p class="sub">
+      A container's exit IP and the timezone its pages report are two halves of one story,
+      and fingerprinting scripts read both — CreepJS's timezone test derives your zone three
+      ways and compares. Each context below picks its own source:
+      <strong>Match the exit IP</strong> (default) presents the zone of the exit the traffic
+      really uses — the killswitch's own verified probe, mapped offline through
+      timezone-database tables, no geo-IP service;
+      <strong>Match Bulkhead's server</strong> presents the assigned server's listed location
+      even when the real exit differs;
+      <strong>Pin a zone</strong> installs a manual zone whether or not Bulkhead manages the
+      context;
+      <strong>Off</strong> never injects.
+      If a downstream proxy (FoxyProxy chaining a residential exit after Bulkhead's server)
+      owns the last hop, tick <strong>downstream proxy is ON</strong> for that context: the
+      exit is then measured through the container's own page path — the same route the pages
+      take — so the zone matches the residential exit, not the server behind it. The
+      killswitch is unchanged: a managed container still blocks until its Bulkhead exit
+      checks out. Contexts with no exit and no downstream lookup are never spoofed — a zone
+      your real IP contradicts is a louder signal than an honest one.
+    </p>
+    <label class="row setting">
+      <span class="switch"><input type="checkbox" id="tz-enabled"></span>
+      <span class="grow">
+        <strong>Match page timezone to each container's exit</strong>
+        <span class="sub block">
+          Injected in the page's own realm at document start, before any page script runs, and
+          exempt from page Content-Security-Policy. Covers Date parsing and formatting,
+          <code>Intl</code>, <code>Temporal</code>, workers and about:blank probe frames —
+          every value a script can derive, kept mutually consistent.
+        </span>
+      </span>
+    </label>
+    <label class="row setting">
+      <span class="switch"><input type="checkbox" id="tz-reload"></span>
+      <span class="grow">
+        <strong>Reload open tabs when a matched zone changes</strong>
+        <span class="sub block">
+          Off by default: a zone change (a server switch, a moved tunnel) then applies to new
+          page loads, and open documents keep the zone they loaded with. Turn this on to have
+          every tab in the context reloaded the moment its zone changes — unsaved form entries
+          in those tabs are lost.
+        </span>
+      </span>
+    </label>
+    <div id="tz-banner"></div>
+    <div class="scroller">
+      <table id="tz-table">
+        <thead>
+          <tr><th>Context</th><th>Presented zone</th><th>Timezone source</th></tr>
+        </thead>
+        <tbody id="tz-rows"></tbody>
+      </table>
+    </div>
+    <details>
+      <summary class="sub">What timezone matching cannot do</summary>
+      <ul class="sub">
+        <li><strong>Service workers.</strong> No API exposes a service worker's realm to page
+          JavaScript, so one fingerprinting from a service worker still sees your system zone.
+          The engine warns in the console when a page registers one.</li>
+        <li><strong>Consistency with the rest of your story.</strong> A timezone that disagrees
+          with <code>navigator.language</code>, your Accept-Language or your IP's other
+          attributes is itself a signal. Matching fixes the zone↔exit pair, not the whole
+          fingerprint.</li>
+        <li><strong>Country-level precision in big countries.</strong> When the exit's city is
+          not in the offline table, the country's primary zone is used and the row says
+          “country-level”. A pin fixes any case the table misses.</li>
+        <li><strong>Downstream lookups need an open tab.</strong> With “downstream proxy is ON”,
+          the exit is measured by a request riding one of the context's own tabs. No open tab
+          means no measurement yet — the probe's exit stands in until one loads. The first
+          page in a freshly started browser can load under that stand-in zone; turn on
+          “Reload open tabs when a matched zone changes” to have it corrected immediately.</li>
+        <li><strong>Anything below JavaScript.</strong> <code>privacy.resistFingerprinting</code>
+          forces UTC engine-wide and overrides this feature; if you run RFP, your matched zone
+          has to be UTC to stay consistent.</li>
+      </ul>
+      <p class="sub">
+        The page-realm engine is adapted from the Timezone Lock userscript (MIT), verified
+        against CreepJS's own derivations including its year-1113 “computed location” probe;
+        the popup's Verify button replays those exact derivations against the live page.
+      </p>
+    </details>
+  </section>
+
+  <section class="card">
+    <div class="row">
+      <img class="relay-icon" src="../icons/mullvad.svg" width="18" height="18" alt="">
+      <div class="grow row wrap relay-label">
+        <h2>Mullvad server list</h2>
+        <span id="relay-meta" class="sub"></span>
+      </div>
+      <button id="refresh-relays">Refresh</button>
+    </div>
+    <div id="relay-notices"></div>
+  </section>
+
+  <section class="card">
+    <div class="row">
+      <h2>Custom exits</h2>
+    </div>
+    <p class="sub">
+      Your own SOCKS5 servers, such as an SSH tunnel or a server you are trying out. They are
+      held to the same rule as every Mullvad exit: checked by fetching
+      <code>am.i.mullvad.net</code> through the server itself, blocked whenever that check
+      fails or does not travel through it. There is no expected exit to compare these
+      against, so “Protected” here only means the server answered.
+    </p>
+    <div id="custom-list"></div>
+    <form id="custom-form" class="row wrap">
+      <input id="cx-label" type="text" placeholder="Name" aria-label="Name" maxlength="60">
+      <input id="cx-host" type="text" placeholder="Host (127.0.0.1)" aria-label="Host" maxlength="255" required>
+      <input id="cx-port" type="number" min="1" max="65535" placeholder="Port" aria-label="Port" required>
+      <input id="cx-user" type="text" placeholder="Username" aria-label="Username" autocomplete="off" maxlength="255">
+      <input id="cx-pass" type="password" placeholder="Password" aria-label="Password" autocomplete="new-password" maxlength="255">
+      <button id="cx-save" class="primary" type="submit">Add</button>
+      <button id="cx-cancel" class="quiet" type="button" hidden>Cancel</button>
+    </form>
+    <div id="custom-error" role="alert" aria-live="assertive"></div>
+    <p class="sub">
+      A hostname here is looked up by your system resolver on every connection, so use an IP
+      address where you can. Credentials are stored unencrypted in this Firefox profile. They
+      go only to the server itself, in the clear, because SOCKS5 offers nothing better.
+      When editing, an empty password box keeps the saved one; clear the username to drop both.
+    </p>
+  </section>
+
+  <section class="card">
+    <div class="row">
+      <h2>Recently blocked</h2>
+      <span class="sub">kept in memory only · cleared when Firefox closes</span>
+      <span class="grow"></span>
+      <button id="clear-log" class="quiet">Clear</button>
+    </div>
+    <div id="block-log" class="sub">Nothing blocked yet.</div>
+  </section>
+
+  <footer class="row sub">
+    <span id="version"></span>
+    <span>·</span>
+    <a href="https://github.com/S4N-T0S/Bulkhead" target="_blank" rel="noreferrer">source</a>
+    <span>·</span>
+    <span>GPL-3.0</span>
+    <span>·</span>
+    <span>not affiliated with Mullvad VPN AB</span>
+    <span class="grow"></span>
+    <a href="https://s4nt0s.eu" target="_blank" rel="noreferrer">by S4N-T0S</a>
+  </footer>
+</div>
+
+<dialog id="picker-dialog" aria-labelledby="picker-title">
+  <div class="row">
+    <strong id="picker-title" class="grow"></strong>
+    <button id="picker-close" class="iconbtn" aria-label="Close">✕</button>
+  </div>
+  <div id="picker-error" role="alert" aria-live="assertive"></div>
+  <div id="picker-mount"></div>
+</dialog>
+
+<!-- [bhtz] zone list for the pin inputs; filled from this engine's own ICU -->
+<datalist id="tz-zones"></datalist>
+
+<script src="../relays.js"></script>
+<script src="../ui/fmt.js"></script>
+<script src="../ui/picker.js"></script>
+<script src="options.js"></script>
+</body>
+</html>
